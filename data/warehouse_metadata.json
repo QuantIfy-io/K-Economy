@@ -1,0 +1,41 @@
+{
+  "downloaded_at_utc": "2026-07-10T13:29:35.921508+00:00",
+  "source": "bootstrap_demo (replace via download_data.py + Massive API)",
+  "lookback_years": 2,
+  "window_start": "2024-07-08",
+  "window_end": "2026-07-07",
+  "tickers": [
+    "SPY",
+    "RSP",
+    "IWM",
+    "XLK",
+    "KRE",
+    "XRT",
+    "DLTR",
+    "LULU"
+  ],
+  "ticker_labels": {
+    "SPY": "SPY (cap-weight S&P 500)",
+    "RSP": "RSP (equal-weight S&P 500)",
+    "IWM": "IWM (Russell 2000)",
+    "XLK": "XLK (technology)",
+    "KRE": "KRE (regional banks)",
+    "XRT": "XRT (retail)",
+    "DLTR": "DLTR (discount retail)",
+    "LULU": "LULU (premium discretionary)"
+  },
+  "benchmark": "SPY",
+  "upper_leg": [
+    "SPY",
+    "XLK",
+    "LULU"
+  ],
+  "lower_leg": [
+    "IWM",
+    "KRE",
+    "DLTR"
+  ],
+  "panel_rows": 521,
+  "panel_start": "2024-07-09",
+  "panel_end": "2026-07-07"
+}
