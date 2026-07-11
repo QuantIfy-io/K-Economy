@@ -13,9 +13,11 @@ from massive_data_engine import (
     BREADTH_DAILY_PATH,
     CLOSE_PANEL_PATH,
     DATA_DIR,
+    INDEX_TICKERS,
     METADATA_PATH,
     PANEL_PATH,
     PRICES_PATH,
+    SECTOR_TICKERS,
     TICKERS,
     TICKER_LABELS,
     UPPER_LEG,
@@ -30,45 +32,38 @@ START = pd.Timestamp("2024-07-08")
 END = pd.Timestamp("2026-07-07")
 DATES = pd.bdate_range(START, END)
 
+# Upper-leg sectors drift higher; lower-leg drift lower (K-shape demo)
+_SECTOR_DRIFT = {
+    "XLB": 0.00010,
+    "XLC": 0.00025,
+    "XLE": -0.00005,
+    "XLF": 0.00012,
+    "XLI": 0.00015,
+    "XLK": 0.00045,
+    "XLP": 0.00005,
+    "XLRE": 0.00008,
+    "XLU": 0.00003,
+    "XLV": 0.00018,
+    "XLY": 0.00030,
+}
+_INDEX_DRIFT = {"SPY": 0.00035, "RSP": 0.00020, "IWM": 0.00005}
+_INDEX_VOL = {"SPY": 0.010, "RSP": 0.011, "IWM": 0.014}
+_INDEX_START = {"SPY": 540, "RSP": 170, "IWM": 210}
+
 
 def _synthetic_long() -> pd.DataFrame:
-    """Synthetic prices with K-shape: SPY/XLK/LULU outperform IWM/KRE/DLTR."""
+    """Synthetic prices with K-shape: megacap/tech/discretionary outperform staples/energy."""
     n = len(DATES)
-    # Correlated shocks; upper-leg tickers get a small positive drift
-    drift = {
-        "SPY": 0.00035,
-        "RSP": 0.00020,
-        "IWM": 0.00005,
-        "XLK": 0.00045,
-        "KRE": -0.00010,
-        "XRT": 0.00008,
-        "DLTR": -0.00005,
-        "LULU": 0.00030,
-    }
-    vol = {
-        "SPY": 0.010,
-        "RSP": 0.011,
-        "IWM": 0.014,
-        "XLK": 0.013,
-        "KRE": 0.016,
-        "XRT": 0.012,
-        "DLTR": 0.015,
-        "LULU": 0.014,
-    }
-    starts = {
-        "SPY": 540,
-        "RSP": 170,
-        "IWM": 210,
-        "XLK": 220,
-        "KRE": 48,
-        "XRT": 78,
-        "DLTR": 140,
-        "LULU": 320,
-    }
     rows: list[pd.DataFrame] = []
     for t in TICKERS:
-        shocks = RNG.standard_normal(n) * vol[t] + drift[t]
-        close = starts[t] * np.exp(np.cumsum(shocks))
+        if t in _INDEX_DRIFT:
+            drift, vol, start = _INDEX_DRIFT[t], _INDEX_VOL[t], _INDEX_START[t]
+        else:
+            drift = _SECTOR_DRIFT.get(t, 0.00012)
+            vol = 0.012 + RNG.uniform(-0.002, 0.004)
+            start = 40 + RNG.uniform(10, 180)
+        shocks = RNG.standard_normal(n) * vol + drift
+        close = start * np.exp(np.cumsum(shocks))
         rows.append(
             pd.DataFrame(
                 {
@@ -137,6 +132,8 @@ def main() -> None:
         "window_start": START.strftime("%Y-%m-%d"),
         "window_end": END.strftime("%Y-%m-%d"),
         "tickers": TICKERS,
+        "index_tickers": INDEX_TICKERS,
+        "sector_tickers": SECTOR_TICKERS,
         "ticker_labels": TICKER_LABELS,
         "benchmark": BENCHMARK,
         "upper_leg": UPPER_LEG,

@@ -16,21 +16,47 @@ MASSIVE_BASE = "https://api.massive.com"
 TRADING_DAYS = 252
 LOOKBACK_YEARS = 2
 
-# Cap-weight vs equal-weight, small cap, and sector pairs (upper vs lower leg proxies)
-TICKERS = ["SPY", "RSP", "IWM", "XLK", "KRE", "XRT", "DLTR", "LULU"]
+# Index benchmarks + S&P Select Sector SPDRs (GICS) — standard sector ETFs on Massive
+INDEX_TICKERS = ["SPY", "RSP", "IWM"]
+SECTOR_TICKERS = [
+    "XLB",   # Materials
+    "XLC",   # Communication Services
+    "XLE",   # Energy
+    "XLF",   # Financials
+    "XLI",   # Industrials
+    "XLK",   # Technology
+    "XLP",   # Consumer Staples
+    "XLRE",  # Real Estate
+    "XLU",   # Utilities
+    "XLV",   # Health Care
+    "XLY",   # Consumer Discretionary
+]
+TICKERS = INDEX_TICKERS + SECTOR_TICKERS
+
+SECTOR_LABELS = {
+    "XLB": "XLB (materials)",
+    "XLC": "XLC (communication services)",
+    "XLE": "XLE (energy)",
+    "XLF": "XLF (financials)",
+    "XLI": "XLI (industrials)",
+    "XLK": "XLK (technology)",
+    "XLP": "XLP (consumer staples)",
+    "XLRE": "XLRE (real estate)",
+    "XLU": "XLU (utilities)",
+    "XLV": "XLV (health care)",
+    "XLY": "XLY (consumer discretionary)",
+}
 TICKER_LABELS = {
     "SPY": "SPY (cap-weight S&P 500)",
     "RSP": "RSP (equal-weight S&P 500)",
     "IWM": "IWM (Russell 2000)",
-    "XLK": "XLK (technology)",
-    "KRE": "KRE (regional banks)",
-    "XRT": "XRT (retail)",
-    "DLTR": "DLTR (discount retail)",
-    "LULU": "LULU (premium discretionary)",
+    **SECTOR_LABELS,
 }
+DEFAULT_SECTOR_LEFT = "XLK"
+DEFAULT_SECTOR_RIGHT = "XLF"
 
-UPPER_LEG = ["SPY", "XLK", "LULU"]
-LOWER_LEG = ["IWM", "KRE", "DLTR"]
+UPPER_LEG = ["SPY", "XLK", "XLY"]
+LOWER_LEG = ["IWM", "XLF", "XLP"]
 BENCHMARK = "SPY"
 
 MIN_PRICE = 2.0
@@ -183,6 +209,38 @@ def build_close_panel(frames: dict[str, pd.DataFrame], tickers: list[str]) -> pd
     return panel.reset_index()
 
 
+def normalized_return_pct(panel: pd.DataFrame, ticker: str) -> pd.Series:
+    """% change from window start for a single ticker."""
+    return 100.0 * (panel[ticker] / panel[ticker].iloc[0] - 1.0)
+
+
+def _gap_series(panel: pd.DataFrame, left: str, right: str) -> pd.Series:
+    return normalized_return_pct(panel, left) - normalized_return_pct(panel, right)
+
+
+def _index_diagnostics(panel: pd.DataFrame, *, benchmark: str = BENCHMARK) -> pd.DataFrame:
+    """Add cap/equal/small-cap and breadth divergence columns."""
+    out = panel.copy()
+    spy = out[benchmark]
+    out["spy_norm"] = normalized_return_pct(out, benchmark)
+    out["rsp_norm"] = normalized_return_pct(out, "RSP")
+    out["iwm_norm"] = normalized_return_pct(out, "IWM")
+    out["cap_eq_gap"] = out["spy_norm"] - out["rsp_norm"]
+    out["large_small_gap"] = out["spy_norm"] - out["iwm_norm"]
+    if "XLK" in out.columns and "XLF" in out.columns:
+        out["tech_fin_gap"] = _gap_series(out, "XLK", "XLF")
+    if "XLY" in out.columns and "XLP" in out.columns:
+        out["disc_staples_gap"] = _gap_series(out, "XLY", "XLP")
+    out["ad_line_norm"] = out["ad_line"] - out["ad_line"].iloc[0]
+    out["spy_high_63"] = spy.rolling(63, min_periods=1).max()
+    out["ad_line_high_63"] = out["ad_line"].rolling(63, min_periods=1).max()
+    out["breadth_divergence"] = (
+        (spy >= out["spy_high_63"] * 0.995)
+        & (out["ad_line"] < out["ad_line_high_63"] * 0.97)
+    )
+    return out
+
+
 def build_analysis_panel(
     close_panel: pd.DataFrame,
     breadth: pd.DataFrame,
@@ -197,30 +255,11 @@ def build_analysis_panel(
 
     panel = panel.merge(breadth, on="date", how="inner")
 
-    for t in TICKERS:
+    price_cols = [c for c in TICKERS if c in panel.columns]
+    for t in price_cols:
         panel[f"{t}_ret_pct"] = 100.0 * panel[t].pct_change()
 
-    spy = panel[benchmark]
-    panel["spy_norm"] = 100.0 * (spy / spy.iloc[0] - 1.0)
-    panel["rsp_norm"] = 100.0 * (panel["RSP"] / panel["RSP"].iloc[0] - 1.0)
-    panel["iwm_norm"] = 100.0 * (panel["IWM"] / panel["IWM"].iloc[0] - 1.0)
-    panel["cap_eq_gap"] = panel["spy_norm"] - panel["rsp_norm"]
-    panel["large_small_gap"] = panel["spy_norm"] - panel["iwm_norm"]
-
-    panel["xlk_norm"] = 100.0 * (panel["XLK"] / panel["XLK"].iloc[0] - 1.0)
-    panel["kre_norm"] = 100.0 * (panel["KRE"] / panel["KRE"].iloc[0] - 1.0)
-    panel["lulu_norm"] = 100.0 * (panel["LULU"] / panel["LULU"].iloc[0] - 1.0)
-    panel["dltr_norm"] = 100.0 * (panel["DLTR"] / panel["DLTR"].iloc[0] - 1.0)
-    panel["tech_bank_gap"] = panel["xlk_norm"] - panel["kre_norm"]
-    panel["premium_discount_gap"] = panel["lulu_norm"] - panel["dltr_norm"]
-
-    panel["ad_line_norm"] = panel["ad_line"] - panel["ad_line"].iloc[0]
-    panel["spy_high_63"] = spy.rolling(63).max()
-    panel["ad_line_high_63"] = panel["ad_line"].rolling(63).max()
-    panel["breadth_divergence"] = (
-        (spy >= panel["spy_high_63"] * 0.995)
-        & (panel["ad_line"] < panel["ad_line_high_63"] * 0.97)
-    )
+    panel = _index_diagnostics(panel, benchmark=benchmark)
     return panel.dropna(subset=[benchmark]).reset_index(drop=True)
 
 
@@ -285,6 +324,8 @@ def download_and_warehouse(
         "window_start": start,
         "window_end": end,
         "tickers": tickers,
+        "index_tickers": INDEX_TICKERS,
+        "sector_tickers": SECTOR_TICKERS,
         "ticker_labels": TICKER_LABELS,
         "benchmark": BENCHMARK,
         "upper_leg": UPPER_LEG,
@@ -335,32 +376,13 @@ def slice_panel(panel: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> 
 def _rebase_window(panel: pd.DataFrame) -> pd.DataFrame:
     """Re-normalize indexed series so the window starts at 0%."""
     out = panel.sort_values("date").reset_index(drop=True)
-    spy = out[BENCHMARK]
-    out["spy_norm"] = 100.0 * (spy / spy.iloc[0] - 1.0)
-    out["rsp_norm"] = 100.0 * (out["RSP"] / out["RSP"].iloc[0] - 1.0)
-    out["iwm_norm"] = 100.0 * (out["IWM"] / out["IWM"].iloc[0] - 1.0)
-    out["cap_eq_gap"] = out["spy_norm"] - out["rsp_norm"]
-    out["large_small_gap"] = out["spy_norm"] - out["iwm_norm"]
-    out["xlk_norm"] = 100.0 * (out["XLK"] / out["XLK"].iloc[0] - 1.0)
-    out["kre_norm"] = 100.0 * (out["KRE"] / out["KRE"].iloc[0] - 1.0)
-    out["lulu_norm"] = 100.0 * (out["LULU"] / out["LULU"].iloc[0] - 1.0)
-    out["dltr_norm"] = 100.0 * (out["DLTR"] / out["DLTR"].iloc[0] - 1.0)
-    out["tech_bank_gap"] = out["xlk_norm"] - out["kre_norm"]
-    out["premium_discount_gap"] = out["lulu_norm"] - out["dltr_norm"]
-    out["ad_line_norm"] = out["ad_line"] - out["ad_line"].iloc[0]
-    out["spy_high_63"] = spy.rolling(63, min_periods=1).max()
-    out["ad_line_high_63"] = out["ad_line"].rolling(63, min_periods=1).max()
-    out["breadth_divergence"] = (
-        (spy >= out["spy_high_63"] * 0.995)
-        & (out["ad_line"] < out["ad_line_high_63"] * 0.97)
-    )
-    return out
+    return _index_diagnostics(out, benchmark=BENCHMARK)
 
 
 def summary_metrics(panel: pd.DataFrame) -> dict[str, float | str | int]:
     latest = panel.iloc[-1]
-    upper_rets = [100.0 * (panel[t].iloc[-1] / panel[t].iloc[0] - 1.0) for t in UPPER_LEG]
-    lower_rets = [100.0 * (panel[t].iloc[-1] / panel[t].iloc[0] - 1.0) for t in LOWER_LEG]
+    upper_rets = [100.0 * (panel[t].iloc[-1] / panel[t].iloc[0] - 1.0) for t in UPPER_LEG if t in panel.columns]
+    lower_rets = [100.0 * (panel[t].iloc[-1] / panel[t].iloc[0] - 1.0) for t in LOWER_LEG if t in panel.columns]
     return {
         "start_date": panel["date"].iloc[0].date().isoformat(),
         "end_date": panel["date"].iloc[-1].date().isoformat(),
@@ -370,15 +392,15 @@ def summary_metrics(panel: pd.DataFrame) -> dict[str, float | str | int]:
         "iwm_change_pct": float(latest["iwm_norm"]),
         "cap_eq_gap": float(latest["cap_eq_gap"]),
         "large_small_gap": float(latest["large_small_gap"]),
-        "tech_bank_gap": float(latest["tech_bank_gap"]),
-        "premium_discount_gap": float(latest["premium_discount_gap"]),
+        "tech_fin_gap": float(latest["tech_fin_gap"]) if "tech_fin_gap" in panel.columns else float("nan"),
+        "disc_staples_gap": float(latest["disc_staples_gap"]) if "disc_staples_gap" in panel.columns else float("nan"),
         "avg_pct_advancing": float(panel["pct_advancing"].mean()),
         "latest_pct_advancing": float(latest["pct_advancing"]),
         "ad_line_change": int(latest["ad_line_norm"]),
         "divergence_days": int(panel["breadth_divergence"].sum()),
-        "avg_upper_leg_pct": float(np.mean(upper_rets)),
-        "avg_lower_leg_pct": float(np.mean(lower_rets)),
-        "leg_spread": float(np.mean(upper_rets) - np.mean(lower_rets)),
+        "avg_upper_leg_pct": float(np.mean(upper_rets)) if upper_rets else float("nan"),
+        "avg_lower_leg_pct": float(np.mean(lower_rets)) if lower_rets else float("nan"),
+        "leg_spread": float(np.mean(upper_rets) - np.mean(lower_rets)) if upper_rets and lower_rets else float("nan"),
     }
 
 
@@ -400,7 +422,7 @@ def study_verdict(metrics: dict[str, float | str | int]) -> tuple[str, str]:
         body = (
             f"Upper-leg proxies averaged **{float(metrics['avg_upper_leg_pct']):+.1f}%** vs "
             f"lower-leg **{float(metrics['avg_lower_leg_pct']):+.1f}%** "
-            f"(spread **{leg_spread:+.1f} pp**). Tech/banks gap: **{float(metrics['tech_bank_gap']):+.1f} pp**."
+            f"(spread **{leg_spread:+.1f} pp**). Tech/financials gap: **{float(metrics['tech_fin_gap']):+.1f} pp**."
         )
     elif spy < -3 and float(metrics["iwm_change_pct"]) < spy - 2:
         title = "Lower leg taking more pain — small caps underperforming"
@@ -418,30 +440,43 @@ def study_verdict(metrics: dict[str, float | str | int]) -> tuple[str, str]:
         title = "Mixed signals — watch cap vs equal-weight and sector pairs"
         body = (
             f"SPY **{spy:+.1f}%**, cap–equal gap **{gap:+.1f} pp**, "
-            f"premium–discount gap **{float(metrics['premium_discount_gap']):+.1f} pp**. "
+            f"discretionary–staples gap **{float(metrics['disc_staples_gap']):+.1f} pp**. "
             f"Avg % advancing: **{float(metrics['avg_pct_advancing']):.0f}%**."
         )
     return title, body
 
 
-def sector_pair_table(panel: pd.DataFrame) -> pd.DataFrame:
+def pair_window_returns(panel: pd.DataFrame, left: str, right: str) -> tuple[float, float, float]:
+    """Window total returns (%) and spread (pp) for a ticker pair."""
+    l_ret = float(normalized_return_pct(panel, left).iloc[-1])
+    r_ret = float(normalized_return_pct(panel, right).iloc[-1])
+    return l_ret, r_ret, l_ret - r_ret
+
+
+def sector_pair_table(
+    panel: pd.DataFrame,
+    *,
+    sector_left: str = DEFAULT_SECTOR_LEFT,
+    sector_right: str = DEFAULT_SECTOR_RIGHT,
+) -> pd.DataFrame:
     rows = []
+    left_lbl = TICKER_LABELS.get(sector_left, sector_left)
+    right_lbl = TICKER_LABELS.get(sector_right, sector_right)
     pairs = [
         ("Cap-weight vs equal-weight", "SPY", "RSP"),
         ("Large vs small cap", "SPY", "IWM"),
-        ("Tech vs regional banks", "XLK", "KRE"),
-        ("Premium vs discount retail", "LULU", "DLTR"),
-        ("Retail sector", "XRT", "SPY"),
+        (f"{left_lbl} vs {right_lbl}", sector_left, sector_right),
     ]
     for label, left, right in pairs:
-        l_ret = 100.0 * (panel[left].iloc[-1] / panel[left].iloc[0] - 1.0)
-        r_ret = 100.0 * (panel[right].iloc[-1] / panel[right].iloc[0] - 1.0)
+        if left not in panel.columns or right not in panel.columns:
+            continue
+        l_ret, r_ret, spread = pair_window_returns(panel, left, right)
         rows.append(
             {
                 "Pair": label,
-                f"{left} (%)": l_ret,
-                f"{right} (%)": r_ret,
-                "Spread (pp)": l_ret - r_ret,
+                "Left (%)": l_ret,
+                "Right (%)": r_ret,
+                "Spread (pp)": spread,
             }
         )
     return pd.DataFrame(rows)
